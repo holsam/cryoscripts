@@ -16,6 +16,10 @@ AVAILABLE_COMMANDS = {
         'entrypoint': 'min_proj',
         'description': 'Create a minimum projection TIFF from a RELION 5 extracted 2D particle stack.',
     },
+    'relion2mod': {
+        'entrypoint': 'relion2mod',
+        'description': 'Convert RELION 5 subtomogram/particle coordinates to IMOD point models.',
+    },
 }
 
 # Initialise Typer class for cryoscripts command
