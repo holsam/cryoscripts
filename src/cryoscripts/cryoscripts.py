@@ -11,7 +11,12 @@ from rich.table import Table
 from cryoscripts.utils.cli import cryoscriptsCommand
 
 # AVAILABLE_COMMANDS
-AVAILABLE_COMMANDS = {}
+AVAILABLE_COMMANDS = {
+    'min_proj': {
+        'entrypoint': 'min_proj',
+        'description': 'Create a minimum projection TIFF from a RELION 5 extracted 2D particle stack.',
+    },
+}
 
 # Initialise Typer class for cryoscripts command
 cryoscripts_app = cryoscriptsCommand('cryoscripts', no_args_is_help=False)
