@@ -41,6 +41,7 @@ source = { editable = "." }
 dependencies = [
     { name = "mrcfile" },
     { name = "numpy" },
+    { name = "pandas" },
     { name = "rich" },
     { name = "starfile" },
     { name = "tifffile" },
@@ -51,6 +52,7 @@ dependencies = [
 requires-dist = [
     { name = "mrcfile", specifier = ">=1.5.4" },
     { name = "numpy", specifier = ">=2.5.5" },
+    { name = "pandas", specifier = ">=3.1.1" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "starfile", specifier = ">=0.5.13" },
     { name = "tifffile", specifier = ">=2026.11.16" },
