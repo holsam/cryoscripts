@@ -1,6 +1,6 @@
 [project]
 name = "cryoscripts"
-version = "0.0.0"
+version = "0.1.0"
 description = "Miscellaneous scripts and resources for cryoEM work."
 readme = "README.md"
 authors = [
