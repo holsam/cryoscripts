@@ -1,0 +1,39 @@
+'''
+cryoscripts: 'cryoscripts' command to display all available commands
+'''
+
+# Import external dependencies
+from rich import box
+from rich.console import Console
+from rich.table import Table
+
+# Import internal cryoscripts objects
+from cryoscripts.utils.cli import cryoscriptsCommand
+
+# AVAILABLE_COMMANDS
+AVAILABLE_COMMANDS = {}
+
+# Initialise Typer class for cryoscripts command
+cryoscripts_app = cryoscriptsCommand('cryoscripts', no_args_is_help=False)
+
+@cryoscripts_app.command()
+def main():
+    '''
+    Miscellaneous scripts & resources for cryoEM work
+    '''
+    table = Table(
+        title='cryoscripts 🧊',
+        box=box.ROUNDED,
+        leading=1,
+        title_style='bold italic',
+    )
+    table.add_column('CLI command', style="cyan", no_wrap=True)
+    table.add_column('Description')
+    for key, value in AVAILABLE_COMMANDS.items(): 
+        table.add_row(value['entrypoint'], value['description'])
+    console = Console()
+    console.print('\n',table,'\n')
+
+# Add console entrypoint
+if __name__ == "__main__":
+    cryoscripts_app()
