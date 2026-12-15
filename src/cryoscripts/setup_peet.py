@@ -1,0 +1,274 @@
+'''
+CRYOSCRIPTS: set up a PEET project for an initial subvolume average from RELION particles and tomograms
+'''
+
+# Import external dependencies
+import os, shutil, subprocess, sys
+import typer
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated
+
+# Import internal cryoscripts objects
+from cryoscripts.utils import console
+from cryoscripts.utils.cli import cryoscriptsCommand
+from cryoscripts.utils.star import get_block, group_by_tomogram, match_tomogram_name, read_star
+
+# setup_peet_app: Typer app for 'setup_peet' command
+setup_peet_app = cryoscriptsCommand('setup_peet')
+
+# _PRM_FIXED: PEET parameters that are the same for every initial-average run, as (key, matlab value)
+_PRM_FIXED: tuple[tuple[str, str], ...] = (
+    ('tiltRange', '{}'),  # no missing-wedge compensation for an initial average
+    ('dPhi', '{0:1:0}'),  # no angular search
+    ('dTheta', '{0:1:0}'),
+    ('dPsi', '{0:1:0}'),
+    ('searchRadius', '{[0]}'),
+    ('lowCutoff', '{[0, 0.05]}'),
+    ('hiCutoff', '{[0, 0.05]}'),
+    ('duplicateShiftTolerance', '[NaN]'),
+    ('duplicateAngularTolerance', '[NaN]'),
+    ('alignedBaseName', "''"),
+    ('debugLevel', '3'),
+    ('refFlagAllTom', '1'),  # pick reference particles across all tomograms
+    ('lstFlagAllTom', '1'),
+    ('particlePerCPU', '4'),
+    ('yaxisType', '0'),
+    ('yaxisObjectNum', 'NaN'),  # obsolete in PEET
+    ('yaxisContourNum', 'NaN'),  # obsolete in PEET
+    ('flgWedgeWeight', '0'),
+    ('sampleSphere', "'none'"),
+    ('sampleInterval', 'NaN'),
+    ('maskType', "'none'"),
+    ('maskModelPts', '[]'),
+    ('insideMaskRadius', '0'),
+    ('outsideMaskRadius', 'NaN'),
+    ('nWeightGroup', '0'),
+    ('flgRemoveDuplicates', '0'),
+    ('flgAbsValue', '1'),
+    ('flgStrictSearchLimits', '0'),
+    ('flgNoReferenceRefinement', '0'),
+    ('flgRandomize', '0'),
+    ('cylinderHeight', 'NaN'),
+    ('maskBlurStdDev', 'NaN'),
+    ('flgVolNamesAreTemplates', '0'),
+    ('excludeList', '[]'),
+    ('includeList', '[]'),
+    ('flgElevationCompensation', '0'),
+    ('flgFRM', '1'),
+    ('flgAllowMaskedCorrelation', '0'),
+    ('flgFilterRefOnly', '0'),
+    ('flgSearchAlongParticleAxes', '0'),
+    ('flgFPWedgeMask', '0'),
+    ('yAxisSymmetry', '[]'),
+    ('flgUseExtractedParticles', '0'),
+    ('flgCNMasking', '1'),
+    ('userCommands', '{}'),
+)
+
+# _EPE_TEMPLATE: etomo project state for a fresh project, field order as written by etomo
+_EPE_TEMPLATE = '''#{stamp}
+Peet.RootName={name}
+Peet.RevisionNumber=1.2
+PeetState.Version=1.1
+PeetState.IterationListSize=1
+Peet.ImageFile.ImageFilenameStyle=OLD
+Peet.TiltRange=false
+Peet.Reference.Particle=1
+Peet.Reference.Volume=1
+Peet.Reference.Multiparticle.level={ref_levels}
+Peet.InitMotlFile.First=0
+Peet.InitMotlFile.Last={last}
+Peet.EdgeShift=1
+Peet.NWeightGroup=8
+Peet.CNSymmetricAveraging=2
+Peet.ProjectLog.Visible=true
+Peet.BrowsingDirectory={outdir}
+'''
+
+# _matlab_cells: Matlab cell array literal from strings, e.g. ['a', 'b'] -> {'a', 'b'}
+def _matlab_cells(items: list[str]) -> str:
+    return '{' + ', '.join(f"'{item}'" for item in items) + '}'
+
+# _relative: path of a file as seen from the PEET project directory, without resolving symlinks
+def _relative(path: Path, project: Path) -> str:
+    return Path(os.path.relpath(path.absolute(), project.absolute())).as_posix()
+
+# _render_prm: Matlab-syntax parameter file text for an initial average over every volume
+def _render_prm(*, name: str, volumes: list[str], models: list[str], n_particles: int, ref_levels: int, sz_vol: int, init_motl: int) -> str:
+    lines = [
+        f'# PEET parameter file written by cryoscripts setup_peet on {datetime.now():%Y-%m-%d %H:%M}',
+        '',
+        f'fnVolume = {_matlab_cells(volumes)}',
+        '',
+        f'fnModParticle = {_matlab_cells(models)}',
+        '',
+        f'initMOTL = {init_motl}',
+        '',
+        f'refThreshold = {{{n_particles}}}',
+        '',
+        f'reference = [{ref_levels}]',
+        '',
+        f"fnOutput = '{name}'",
+        '',
+        f'szVol = [{sz_vol}, {sz_vol}, {sz_vol}]',
+        '',
+        f'lstThresholds = [{n_particles}:{n_particles}:{n_particles}]',
+        '',
+        'flgFairReference = 1',
+        '',
+    ]
+    lines += [f'{key} = {value}' for key, value in _PRM_FIXED]
+    return '\n'.join(lines) + '\n'
+
+# _render_epe: etomo project file text
+def _render_epe(*, name: str, n_volumes: int, ref_levels: int, project: Path) -> str:
+    return _EPE_TEMPLATE.format(
+        stamp=datetime.now().strftime('%a %b %d %H:%M:%S %Z %Y'),
+        name=name,
+        ref_levels=ref_levels,
+        last=n_volumes,
+        outdir=project.absolute(),
+    )
+
+# _match_tomograms: map each tomogram name with particles to the .mrc file given for it
+def _match_tomograms(paths: list[Path], names: set[str]) -> dict[str, Path]:
+    matched: dict[str, Path] = {}
+    for path in paths:
+        name = match_tomogram_name(path, names)
+        if name is None:
+            console.warning(f'{path.name} matches no tomogram with particles, skipping')
+        elif name in matched:
+            console.warning(f'{path.name} and {matched[name].name} both match {name}; keeping {matched[name].name}')
+        else:
+            matched[name] = path
+    return matched
+
+# _run_relion2mod: write one IMOD model per tomogram into model_dir using the relion2mod command
+def _run_relion2mod(star: Path, tomograms: Path, tomo_links: list[Path], model_dir: Path) -> None:
+    cmd = [sys.executable, '-m', 'cryoscripts.relion2mod', str(star), '-t', str(tomograms), '-o', str(model_dir), '--no-open']
+    for link in tomo_links:
+        cmd += ['--tomo', str(link)]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        console.error(f'relion2mod failed:\n{result.stdout}{result.stderr}', exit_code=1)
+
+# _check_outputs: refuse to overwrite existing project files unless asked
+def _check_outputs(paths: list[Path], *, overwrite: bool) -> None:
+    existing = [p for p in paths if p.is_symlink() or p.exists()]
+    if existing and not overwrite:
+        console.error(f'already exists: {", ".join(repr(str(p)) for p in existing)} (use --overwrite)', exit_code=1)
+
+# _open_etomo: launch etomo on the project after confirmation
+def _open_etomo(project_dir: Path, epe_name: str, *, yes: bool) -> None:
+    if shutil.which('etomo') is None:
+        console.warning('etomo not found on PATH (try `module load imod`)')
+        return
+    if not yes and not typer.confirm(f'Launch etomo on {epe_name} in {project_dir.absolute()}?'):
+        console.info('not launched')
+        return
+    subprocess.Popen(['etomo', epe_name], cwd=project_dir)
+    console.success(f'opened {epe_name} in etomo')
+
+# main: build the project folder (particles, tomograms, models, PEET initial_model) and print the etomo command
+@setup_peet_app.command()
+def main(
+    star: Annotated[
+        Path,
+        typer.Argument(help='RELION particles.star (subtomogram particles, any optics group).', exists=True, dir_okay=False),
+    ],
+    tomograms: Annotated[
+        Path,
+        typer.Option('-t', '--tomograms', help='RELION tomograms.star, copied into the project.', exists=True, dir_okay=False),
+    ],
+    tomo: Annotated[
+        list[Path],
+        typer.Option('--tomo', help='Tomogram .mrc, matched to rlnTomoName by file name. Repeat once per tomogram. Tomograms without particles are skipped.', exists=True, dir_okay=False),
+    ],
+    project: Annotated[
+        Path,
+        typer.Option('-o', '--output', help='Project folder to create. PEET wants one directory per project.'),
+    ] = Path('.'),
+    name: Annotated[
+        str | None,
+        typer.Option('-n', '--name', help='PEET root name for .epe, .prm and output files. Default: name of the project folder.'),
+    ] = None,
+    sz_vol: Annotated[
+        int,
+        typer.Option('--sz-vol', help='Cubic subvolume size in voxels.', min=1),
+    ] = 32,
+    ref_levels: Annotated[
+        int,
+        typer.Option('--ref-levels', help='Binary search levels for a multiparticle reference (2 gives 4 particles).', min=0),
+    ] = 2,
+    init_motl: Annotated[
+        int,
+        typer.Option('--init-motl', help='PEET initMOTL code: 0 sets all rotations to zero, 3 uses uniform random rotations.', min=0, max=4),
+    ] = 0,
+    overwrite: Annotated[
+        bool,
+        typer.Option('--overwrite', help='Replace existing project files and links.'),
+    ] = False,
+    open_etomo: Annotated[
+        bool,
+        typer.Option('--open', help='After setup, launch etomo on the project. Asks first.'),
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option('-y', '--yes', help='Skip the confirmation for --open.'),
+    ] = False,
+) -> None:
+    '''
+    Set up a PEET project folder for an initial subvolume average, then print the etomo command to run it.
+    '''
+    console.set_script_name('setup_peet')
+    name = name or project.absolute().name
+    initial = project / 'initial_model'
+    tomo_dir = project / 'tomograms'
+    model_dir = project / 'model_files'
+
+    blocks = read_star(star)
+    particles = get_block(blocks, 'particles', '')
+    if particles is None:
+        console.error(f'{star}: no particle table found', exit_code=1)
+    by_tomo = group_by_tomogram(particles, default='all')
+    matched = _match_tomograms(tomo, set(by_tomo))
+    if not matched:
+        console.error('none of the --tomo files matched a tomogram with particles', exit_code=1)
+
+    epe = initial / f'{name}.epe'
+    prm = initial / f'{name}.prm'
+    links = [tomo_dir / path.name for path in matched.values()]
+    _check_outputs([project / 'particles.star', project / 'tomograms.star', epe, prm, *links], overwrite=overwrite)
+
+    for directory in (project, tomo_dir, model_dir, initial):
+        directory.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(star, project / 'particles.star')
+    shutil.copy2(tomograms, project / 'tomograms.star')
+    for path in matched.values():
+        link = tomo_dir / path.name
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(path.absolute())
+
+    _run_relion2mod(project / 'particles.star', project / 'tomograms.star', [tomo_dir / p.name for p in matched.values()], model_dir)
+
+    # keep only tomograms with a model; PEET pairs volumes and models by position, so both lists use the same order
+    names = [n for n in matched if (model_dir / f'{n}.mod').exists()]
+    missing = [n for n in matched if n not in names]
+    if missing:
+        console.warning(f'no .mod written for {", ".join(missing)}; left out. Needs point2model (module load imod).')
+    if not names:
+        console.error('no models were written, so there is nothing to set up', exit_code=1)
+
+    n_particles = sum(len(by_tomo[n]) for n in names)
+    volumes = [_relative(tomo_dir / matched[n].name, initial) for n in names]
+    models = [_relative(model_dir / f'{n}.mod', initial) for n in names]
+    epe.write_text(_render_epe(name=name, n_volumes=len(names), ref_levels=ref_levels, project=initial))
+    prm.write_text(_render_prm(name=name, volumes=volumes, models=models, n_particles=n_particles, ref_levels=ref_levels, sz_vol=sz_vol, init_motl=init_motl))
+    console.success(f'{len(names)} tomogram(s), {n_particles} particles -> {project.absolute()}')
+    if open_etomo:
+        _open_etomo(initial, epe.name, yes=yes)
+    else:
+        console.info(f'run PEET with: cd {initial.absolute()} && etomo {epe.name}')
+        console.info('in etomo: Subvolume Averaging (PEET) tab, then Run')
