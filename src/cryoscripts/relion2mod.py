@@ -132,7 +132,6 @@ def _convert_tomogram(
     dims, pixel_size = _tomogram_geometry(tomo, particles, star, tomo_info=tomo_info, tomo_path=tomo_path)
     if dims is None or pixel_size is None:
         return None
-    # pixel_size is the tomogram voxel size, written to the model header so tools know the scale
     try:
         coords = particle_coordinates(particles, pixel_size, dims, apply_shifts=options.apply_shifts)
     except KeyError as err:
@@ -145,11 +144,11 @@ def _convert_tomogram(
     mod = options.outdir / f'{tomo}.mod'
     imod.write_points(txt, coords)
     if not has_point2model:
-        cmd = ' '.join(imod.point2model_command(txt, mod, radius=options.radius, pixel_size=pixel_size))
+        cmd = ' '.join(imod.point2model_command(txt, mod, radius=options.radius))
         console.info(f'{tomo}: {len(coords)} particles -> {txt}\n    {cmd}')
         return True
     try:
-        imod.run_point2model(txt, mod, radius=options.radius, pixel_size=pixel_size)
+        imod.run_point2model(txt, mod, radius=options.radius)
     except RuntimeError as err:
         console.error(str(err))
         return None
