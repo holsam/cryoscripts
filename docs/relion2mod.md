@@ -10,7 +10,7 @@ Option | Type | Default | Description
 `-t`, `--tomograms` | path | *n/a* | Path to `tomograms.star`, for tomogram sizes and pixel sizes.
 `--apply-shifts` | flag | *n/a* | Subtract `rlnOrigin*Angst` from the coordinates (refined positions).
 `--radius` | int | `5` | Sphere radius in pixels.
-`--outdir` | path | `mod` | Output directory for model files.
+`-o`, `--output` | path | `mod` | Output directory for model files.
 `--only` | text, repeatable | all | Only convert this `rlnTomoName`; repeat for several.
 `--tomo` | path, repeatable | *n/a* | Tomogram `.mrc` to open in `3dmod` with its model; repeat for several.
 `--no-open` | flag | *n/a* | With `--tomo`, make the models but do not launch `3dmod`.
@@ -23,7 +23,7 @@ One of `--tomograms` or `--tomo` is required.
 relion2mod Refine3D/job020/run_data.star -t Tomograms/job005/tomograms.star
 
 # Use refined positions, a larger sphere and a custom output directory:
-relion2mod run_data.star -t tomograms.star --apply-shifts --radius 8 --outdir models
+relion2mod run_data.star -t tomograms.star --apply-shifts --radius 8 -o models
 
 # Convert only two tomograms:
 relion2mod run_data.star -t tomograms.star --only TS_01 --only TS_04
