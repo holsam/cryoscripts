@@ -144,6 +144,25 @@ def _match_tomograms(paths: list[Path], names: set[str]) -> dict[str, Path]:
             matched[name] = path
     return matched
 
+# _tomograms_from_star: rlnTomoName -> .mrc from the rlnTomoReconstructedTomogram column, for names with particles
+def _tomograms_from_star(path: Path, names: set[str]) -> dict[str, Path]:
+    table = get_block(read_star(path), 'global', 'tomograms', '')
+    if table is None or 'rlnTomoReconstructedTomogram' not in table.columns:
+        console.error(f'{path}: no rlnTomoReconstructedTomogram column, so give --tomo', exit_code=2)
+    found: dict[str, Path] = {}
+    for row in table.to_dict('records'):
+        name = str(row['rlnTomoName'])
+        if name not in names:
+            continue
+        mrc = Path(str(row['rlnTomoReconstructedTomogram']))
+        if not mrc.is_absolute():
+            mrc = path.parent / mrc  # relative paths are relative to tomograms.star
+        if mrc.is_file():
+            found[name] = mrc
+        else:
+            console.warning(f'{name}: {mrc} not found, skipping')
+    return found
+
 # _run_relion2mod: write one IMOD model per tomogram into model_dir using the relion2mod command
 def _run_relion2mod(star: Path, tomograms: Path, tomo_links: list[Path], model_dir: Path) -> None:
     cmd = [sys.executable, '-m', 'cryoscripts.relion2mod', str(star), '-t', str(tomograms), '-o', str(model_dir), '--no-open']
@@ -182,9 +201,9 @@ def main(
         typer.Option('-t', '--tomograms', help='RELION tomograms.star, copied into the project.', exists=True, dir_okay=False),
     ],
     tomo: Annotated[
-        list[Path],
-        typer.Option('--tomo', help='Tomogram .mrc, matched to rlnTomoName by file name. Repeat once per tomogram. Tomograms without particles are skipped.', exists=True, dir_okay=False),
-    ],
+        list[Path] | None,
+        typer.Option('--tomo', help='Tomogram .mrc, matched to rlnTomoName by file name. Repeat once per tomogram. Default: rlnTomoReconstructedTomogram from tomograms.star.', exists=True, dir_okay=False),
+    ] = None,
     project: Annotated[
         Path,
         typer.Option('-o', '--output', help='Project folder to create. PEET wants one directory per project.'),
@@ -232,9 +251,12 @@ def main(
     if particles is None:
         console.error(f'{star}: no particle table found', exit_code=1)
     by_tomo = group_by_tomogram(particles, default='all')
-    matched = _match_tomograms(tomo, set(by_tomo))
+    if tomo:
+        matched = _match_tomograms(tomo, set(by_tomo))
+    else:
+        matched = _tomograms_from_star(tomograms, set(by_tomo))
     if not matched:
-        console.error('none of the --tomo files matched a tomogram with particles', exit_code=1)
+        console.error('no tomogram files found for tomograms with particles (give --tomo)', exit_code=1)
 
     epe = initial / f'{name}.epe'
     prm = initial / f'{name}.prm'

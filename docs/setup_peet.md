@@ -23,7 +23,7 @@ Option | Type | Default | Description
 -- | -- | -- | --
 `STAR` | path | *n/a (required)* | RELION `particles.star`.
 `-t`, `--tomograms` | path | *n/a (required)* | RELION `tomograms.star`, copied into the project.
-`--tomo` | path, repeatable | *n/a (required)* | Tomogram `.mrc`, matched to `rlnTomoName` by file name. Repeat once per tomogram.
+`--tomo` | path, repeatable | from `tomograms.star` | Tomogram `.mrc`, matched to `rlnTomoName` by file name. Default: the `rlnTomoReconstructedTomogram` column of `tomograms.star`, with relative paths resolved from its folder. Missing files are skipped with a warning. Give `--tomo` to override.
 `-o`, `--output` | path | `.` | Project folder to create. PEET wants one directory per project.
 `-n`, `--name` | text | project folder name | PEET root name for the `.epe`, `.prm` and output files.
 `--sz-vol` | int | `32` | Cubic subvolume size in voxels.
@@ -39,7 +39,10 @@ Option | Type | Default | Description
 
 ## Usage
 ```sh
-# Set up a project from RELION outputs, one --tomo per tomogram:
+# Set up a project; tomogram paths come from tomograms.star:
+setup_peet Refine3D/job020/run_data.star -t Tomograms/job005/tomograms.star -o ../peet_initial
+
+# Or give tomograms explicitly, one --tomo per tomogram:
 setup_peet Refine3D/job020/run_data.star -t Tomograms/job005/tomograms.star \
     --tomo Tomograms/job005/tomograms/rec_TS_01.mrc --tomo Tomograms/job005/tomograms/rec_TS_04.mrc \
     -o ../peet_initial
