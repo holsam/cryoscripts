@@ -61,7 +61,7 @@ def main(
     ] = 5,
     outdir: Annotated[
         Path,
-        typer.Option(help='Output directory for model files.'),
+        typer.Option('-o', '--output', help='Output directory for model files.'),
     ] = Path('mod'),
     only: Annotated[
         list[str] | None,
