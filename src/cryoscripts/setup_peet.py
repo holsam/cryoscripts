@@ -131,25 +131,12 @@ def _render_epe(*, name: str, n_volumes: int, ref_levels: int, project: Path) ->
         outdir=project.absolute(),
     )
 
-# _match_tomograms: map each tomogram name with particles to the .mrc file given for it
-def _match_tomograms(paths: list[Path], names: set[str]) -> dict[str, Path]:
-    matched: dict[str, Path] = {}
-    for path in paths:
-        name = match_tomogram_name(path, names)
-        if name is None:
-            console.warning(f'{path.name} matches no tomogram with particles, skipping')
-        elif name in matched:
-            console.warning(f'{path.name} and {matched[name].name} both match {name}; keeping {matched[name].name}')
-        else:
-            matched[name] = path
-    return matched
-
-# _tomograms_from_star: rlnTomoName -> .mrc from the rlnTomoReconstructedTomogram column, for names with particles
-def _tomograms_from_star(path: Path, names: set[str]) -> dict[str, Path]:
+# _declared_tomograms: rlnTomoName -> .mrc path from the rlnTomoReconstructedTomogram column, for names with particles
+def _declared_tomograms(path: Path, names: set[str]) -> dict[str, Path]:
     table = get_block(read_star(path), 'global', 'tomograms', '')
     if table is None or 'rlnTomoReconstructedTomogram' not in table.columns:
         console.error(f'{path}: no rlnTomoReconstructedTomogram column, so give --tomo', exit_code=2)
-    found: dict[str, Path] = {}
+    declared: dict[str, Path] = {}
     for row in table.to_dict('records'):
         name = str(row['rlnTomoName'])
         if name not in names:
@@ -157,11 +144,22 @@ def _tomograms_from_star(path: Path, names: set[str]) -> dict[str, Path]:
         mrc = Path(str(row['rlnTomoReconstructedTomogram']))
         if not mrc.is_absolute():
             mrc = path.parent / mrc  # relative paths are relative to tomograms.star
-        if mrc.is_file():
-            found[name] = mrc
+        declared[name] = mrc
+    return declared
+
+# _match_tomograms: rlnTomoName -> --tomo file, by path in tomograms.star first, then by file name
+def _match_tomograms(paths: list[Path], names: set[str], declared: dict[str, Path]) -> dict[str, Path]:
+    by_path = {mrc.resolve(): name for name, mrc in declared.items()}
+    matched: dict[str, Path] = {}
+    for path in paths:
+        name = by_path.get(path.resolve()) or match_tomogram_name(path, names)
+        if name is None:
+            console.warning(f'{path.name} matches no tomogram with particles, skipping')
+        elif name in matched:
+            console.warning(f'{path.name} and {matched[name].name} both match {name}; keeping {matched[name].name}')
         else:
-            console.warning(f'{name}: {mrc} not found, skipping')
-    return found
+            matched[name] = path
+    return matched
 
 # _run_relion2mod: write one IMOD model per tomogram into model_dir using the relion2mod command
 def _run_relion2mod(star: Path, tomograms: Path, tomo_links: list[Path], model_dir: Path) -> None:
@@ -251,29 +249,36 @@ def main(
     if particles is None:
         console.error(f'{star}: no particle table found', exit_code=1)
     by_tomo = group_by_tomogram(particles, default='all')
+    declared = _declared_tomograms(tomograms, set(by_tomo))
     if tomo:
-        matched = _match_tomograms(tomo, set(by_tomo))
+        matched = _match_tomograms(tomo, set(by_tomo), declared)
     else:
-        matched = _tomograms_from_star(tomograms, set(by_tomo))
+        matched = {}
+        for tomo_name, mrc in declared.items():
+            if mrc.is_file():
+                matched[tomo_name] = mrc
+            else:
+                console.warning(f'{tomo_name}: {mrc} not found, skipping')
     if not matched:
         console.error('no tomogram files found for tomograms with particles (give --tomo)', exit_code=1)
 
+    # links are named by rlnTomoName so relion2mod can match them to the particles
+    links = {tomo_name: tomo_dir / f'{tomo_name}.mrc' for tomo_name in matched}
     epe = initial / f'{name}.epe'
     prm = initial / f'{name}.prm'
-    links = [tomo_dir / path.name for path in matched.values()]
-    _check_outputs([project / 'particles.star', project / 'tomograms.star', epe, prm, *links], overwrite=overwrite)
+    _check_outputs([project / 'particles.star', project / 'tomograms.star', epe, prm, *links.values()], overwrite=overwrite)
 
     for directory in (project, tomo_dir, model_dir, initial):
         directory.mkdir(parents=True, exist_ok=True)
     shutil.copy2(star, project / 'particles.star')
     shutil.copy2(tomograms, project / 'tomograms.star')
-    for path in matched.values():
-        link = tomo_dir / path.name
+    for tomo_name, mrc in matched.items():
+        link = links[tomo_name]
         if link.is_symlink() or link.exists():
             link.unlink()
-        link.symlink_to(path.absolute())
+        link.symlink_to(mrc.absolute())
 
-    _run_relion2mod(project / 'particles.star', project / 'tomograms.star', [tomo_dir / p.name for p in matched.values()], model_dir)
+    _run_relion2mod(project / 'particles.star', project / 'tomograms.star', list(links.values()), model_dir)
 
     # keep only tomograms with a model; PEET pairs volumes and models by position, so both lists use the same order
     names = [n for n in matched if (model_dir / f'{n}.mod').exists()]
@@ -284,7 +289,7 @@ def main(
         console.error('no models were written, so there is nothing to set up', exit_code=1)
 
     n_particles = sum(len(by_tomo[n]) for n in names)
-    volumes = [_relative(tomo_dir / matched[n].name, initial) for n in names]
+    volumes = [_relative(links[n], initial) for n in names]
     models = [_relative(model_dir / f'{n}.mod', initial) for n in names]
     epe.write_text(_render_epe(name=name, n_volumes=len(names), ref_levels=ref_levels, project=initial))
     prm.write_text(_render_prm(name=name, volumes=volumes, models=models, n_particles=n_particles, ref_levels=ref_levels, sz_vol=sz_vol, init_motl=init_motl))

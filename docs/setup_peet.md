@@ -8,7 +8,7 @@ Set up a PEET project for an initial subvolume average from RELION 5 particles. 
 <project>/
 ├── particles.star
 ├── tomograms.star
-├── tomograms/            symlinks to the tomogram .mrc files
+├── tomograms/            symlinks named <rlnTomoName>.mrc, to the tomogram .mrc files
 ├── model_files/          one <rlnTomoName>.mod per tomogram (plus .txt point files)
 └── initial_model/
     ├── <name>.epe
