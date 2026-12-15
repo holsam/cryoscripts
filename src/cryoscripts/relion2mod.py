@@ -132,6 +132,7 @@ def _convert_tomogram(
     dims, pixel_size = _tomogram_geometry(tomo, particles, star, tomo_info=tomo_info, tomo_path=tomo_path)
     if dims is None or pixel_size is None:
         return None
+    # pixel_size is the tomogram voxel size, written to the model header so tools know the scale
     try:
         coords = particle_coordinates(particles, pixel_size, dims, apply_shifts=options.apply_shifts)
     except KeyError as err:
@@ -144,11 +145,11 @@ def _convert_tomogram(
     mod = options.outdir / f'{tomo}.mod'
     imod.write_points(txt, coords)
     if not has_point2model:
-        cmd = ' '.join(imod.point2model_command(txt, mod, radius=options.radius))
+        cmd = ' '.join(imod.point2model_command(txt, mod, radius=options.radius, pixel_size=pixel_size))
         console.info(f'{tomo}: {len(coords)} particles -> {txt}\n    {cmd}')
         return True
     try:
-        imod.run_point2model(txt, mod, radius=options.radius)
+        imod.run_point2model(txt, mod, radius=options.radius, pixel_size=pixel_size)
     except RuntimeError as err:
         console.error(str(err))
         return None
@@ -175,15 +176,16 @@ def _tomogram_geometry(
             console.error(f'{tomo_path}: no pixel size in MRC header')
             return None, None
         return header.dims, header.pixel_size
-    # otherwise the size from tomograms.star (binned), scaled from tilt-series pixel size by binning
+    # otherwise tomograms.star: rlnTomoSize* is unbinned, the reconstructed volume is size / binning at pixel * binning
     if tomo not in tomo_info:
         console.error(f'{tomo}: not found in tomograms.star')
         return None, None
-    tilt_pixel_size = tilt_series_pixel_size(particles, star.optics) or tomo_info[tomo].pixel_size
+    info = tomo_info[tomo]
+    tilt_pixel_size = tilt_series_pixel_size(particles, star.optics) or info.pixel_size
     if tilt_pixel_size is None:
         console.error(f'{tomo}: no tilt-series pixel size in the STAR files')
         return None, None
-    return tomo_info[tomo].dims, tilt_pixel_size * tomo_info[tomo].binning
+    return tuple(d / info.binning for d in info.dims), tilt_pixel_size * info.binning
 
 # _read_particles: read each STAR file's particle and optics tables, skipping files without particles
 def _read_particles(paths: list[Path]) -> list[_StarParticles]:

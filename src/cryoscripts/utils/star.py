@@ -7,7 +7,7 @@ import numpy as np, pandas as pd, starfile
 from dataclasses import dataclass
 from pathlib import Path
 
-# TomogramInfo: per-tomogram size (binned, as reconstructed), tilt-series pixel size and binning from tomograms.star
+# TomogramInfo: per-tomogram unbinned size, tilt-series pixel size and binning from tomograms.star
 @dataclass(frozen=True)
 class TomogramInfo:
     name: str
@@ -75,7 +75,7 @@ def read_tomogram_info(path: Path) -> dict[str, TomogramInfo]:
             name=row['rlnTomoName'],
             dims=tuple(float(row[c]) for c in size_columns),
             pixel_size=float(pixel_size) if pixel_size is not None and pd.notna(pixel_size) else None,
-            binning=float(binning) if binning is not None and pd.notna(binning) else 1.0, # dims are binned, pixel size is not
+            binning=float(binning) if binning is not None and pd.notna(binning) else 1.0, # tomogram voxel = tilt-series pixel * binning
         )
     return info
 
