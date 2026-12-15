@@ -175,15 +175,15 @@ def _tomogram_geometry(
             console.error(f'{tomo_path}: no pixel size in MRC header')
             return None, None
         return header.dims, header.pixel_size
-    # otherwise the unbinned size from tomograms.star, at the tilt-series pixel size
+    # otherwise the size from tomograms.star (binned), scaled from tilt-series pixel size by binning
     if tomo not in tomo_info:
         console.error(f'{tomo}: not found in tomograms.star')
         return None, None
-    pixel_size = tilt_series_pixel_size(particles, star.optics) or tomo_info[tomo].pixel_size
-    if pixel_size is None:
+    tilt_pixel_size = tilt_series_pixel_size(particles, star.optics) or tomo_info[tomo].pixel_size
+    if tilt_pixel_size is None:
         console.error(f'{tomo}: no tilt-series pixel size in the STAR files')
         return None, None
-    return tomo_info[tomo].dims, pixel_size
+    return tomo_info[tomo].dims, tilt_pixel_size * tomo_info[tomo].binning
 
 # _read_particles: read each STAR file's particle and optics tables, skipping files without particles
 def _read_particles(paths: list[Path]) -> list[_StarParticles]:

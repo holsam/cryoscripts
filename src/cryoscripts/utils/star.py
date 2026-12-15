@@ -7,12 +7,13 @@ import numpy as np, pandas as pd, starfile
 from dataclasses import dataclass
 from pathlib import Path
 
-# TomogramInfo: per-tomogram unbinned size and tilt-series pixel size from tomograms.star
+# TomogramInfo: per-tomogram size (binned, as reconstructed), tilt-series pixel size and binning from tomograms.star
 @dataclass(frozen=True)
 class TomogramInfo:
     name: str
     dims: tuple[float, float, float]
     pixel_size: float | None
+    binning: float = 1.0
 
 # read_star: read every block of a STAR file as a DataFrame keyed by block name
 def read_star(path: Path) -> dict[str, pd.DataFrame]:
@@ -69,10 +70,12 @@ def read_tomogram_info(path: Path) -> dict[str, TomogramInfo]:
     for row in table.itertuples(index=False):
         row = row._asdict()
         pixel_size = row.get('rlnTomoTiltSeriesPixelSize')
+        binning = row.get('rlnTomoTomogramBinning')
         info[row['rlnTomoName']] = TomogramInfo(
             name=row['rlnTomoName'],
             dims=tuple(float(row[c]) for c in size_columns),
             pixel_size=float(pixel_size) if pixel_size is not None and pd.notna(pixel_size) else None,
+            binning=float(binning) if binning is not None and pd.notna(binning) else 1.0, # dims are binned, pixel size is not
         )
     return info
 
