@@ -28,10 +28,23 @@ Option | Type | Default | Description
 `-n`, `--name` | text | project folder name | PEET root name for the `.epe`, `.prm` and output files.
 `--sz-vol` | int | `32` | Cubic subvolume size in voxels.
 `--ref-levels` | int | `2` | Binary search levels for a multiparticle reference (2 gives 4 particles).
-`--init-motl` | int | `0` | PEET `initMOTL` code: `0` sets all rotations to zero, `3` uses uniform random rotations.
+`--init-motl` | int | `0` | PEET `initMOTL` code, used only when the particles have no orientations: `0` sets all rotations to zero, `3` uses uniform random rotations.
+`--ignore-orientation` | flag | *n/a* | Ignore RELION orientations in the star file and use `--init-motl` instead.
 `--overwrite` | flag | *n/a* | Replace existing project files and links.
 `--open` | flag | *n/a* | After setup, launch etomo on the project. Asks first.
 `-y`, `--yes` | flag | *n/a* | Skip the confirmation for `--open`.
+
+## Orientations
+
+If the particle table has RELION orientation columns (`rlnTomoSubtomogramRot/Tilt/Psi` and/or `rlnAngleRot/Tilt/Psi`, as written by pickmix for kinds with a parent), the project uses them:
+
+- Each volume gets `<rlnTomoName>_InitMOTL.csv`, a PEET motive list with Z-X-Z angles from the same rotation `relion2MOTL` gives. Refinement angles are composed on the right of the subtomogram angles.
+- Each volume gets `<name>_Tom<n>_RotAxes.csv`, with the membrane normal (the z axis of the RELION orientation) as the particle Y axis. The `.prm` sets `yaxisType = 3`.
+- The `.prm` searches the full spin about the normal (`dPhi`, 6° steps) and only ±6° of tilt (`dTheta`, `dPsi`). Edit the `_ORIENTATION_PRM` block in `setup_peet.py` to change these.
+
+Without orientation columns the `.prm` is written exactly as before. `--ignore-orientation` forces that path.
+
+Not verified against a PEET run: the Y-axis and Euler conventions were taken from the PEET man pages and `fromRunDataStar`, which could not be run on this machine. Check the first oriented run before trusting its averages.
 
 ## Requirements
 
