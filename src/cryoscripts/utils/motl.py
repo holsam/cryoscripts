@@ -81,18 +81,25 @@ def zxz_angles(mats: np.ndarray) -> np.ndarray:
     z2 = np.where(degenerate, 0.0, z2)
     return np.degrees(np.stack([z1, beta, z2], axis=1))
 
-# motl_rows: 20-column PEET motive list rows (N, 20); only the Euler angles (17-19) and positions (8-10) are filled, the rest are zero
-def motl_rows(coords: np.ndarray, zxz: np.ndarray) -> np.ndarray:
-    rows = np.zeros((len(coords), 20))
-    rows[:, 7:10] = coords
+# _MOTL_HEADER: first line of a PEET motive list, column names as written by PEET 1.17
+_MOTL_HEADER = 'CCC,reserved,reserved,pIndex,wedgeWT,adjCCC,NA,NA,NA,NA,xOffset,yOffset,zOffset,NA,NA,oldClass,EulerZ(1),EulerZ(3),EulerX(2),class'
+
+# _MOTL_FMT: per-column printf formats, pIndex (column 4) is an integer
+_MOTL_FMT = ['%.4f'] * 20
+_MOTL_FMT[3] = '%d'
+
+# motl_rows: 20-column PEET motive list rows (N, 20); pIndex is the 1-based particle index, which PEET matches to the model points; positions are not stored, the model gives them
+def motl_rows(zxz: np.ndarray) -> np.ndarray:
+    rows = np.zeros((len(zxz), 20))
+    rows[:, 3] = np.arange(1, len(zxz) + 1)  # pIndex (column 4)
     rows[:, 16] = zxz[:, 0]  # Z1 (column 17)
-    rows[:, 17] = zxz[:, 2]  # Z2 (column 18)
-    rows[:, 18] = zxz[:, 1]  # X (column 19)
+    rows[:, 17] = zxz[:, 2]  # Z2, PEET EulerZ(3) (column 18)
+    rows[:, 18] = zxz[:, 1]  # X, PEET EulerX(2) (column 19)
     return rows
 
-# write_motl: write a PEET motive list csv, one row per particle with no header
-def write_motl(path: Path, coords: np.ndarray, zxz: np.ndarray) -> None:
-    np.savetxt(path, motl_rows(coords, zxz), delimiter=',', fmt='%.4f')
+# write_motl: write a PEET motive list csv, header line then one row per particle, in the order of the model points
+def write_motl(path: Path, zxz: np.ndarray) -> None:
+    np.savetxt(path, motl_rows(zxz), delimiter=',', fmt=_MOTL_FMT, header=_MOTL_HEADER, comments='')
 
 # write_rot_axes: write a PEET rotation-axes csv, one tomogram-space x,y,z row per particle
 def write_rot_axes(path: Path, normals: np.ndarray) -> None:

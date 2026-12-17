@@ -12,9 +12,8 @@ from typing import Annotated
 # Import internal cryoscripts objects
 from cryoscripts.utils import console
 from cryoscripts.utils.cli import cryoscriptsCommand
-from cryoscripts.utils.mrc import read_header
 from cryoscripts.utils.motl import has_orientation, membrane_normals, orientation_matrices, write_motl, write_rot_axes, zxz_angles
-from cryoscripts.utils.star import get_block, group_by_tomogram, match_tomogram_name, particle_coordinates, read_star
+from cryoscripts.utils.star import get_block, group_by_tomogram, match_tomogram_name, read_star
 
 # setup_peet_app: Typer app for 'setup_peet' command
 setup_peet_app = cryoscriptsCommand('setup_peet')
@@ -321,13 +320,10 @@ def main(
     init_motl_files: list[str] = []
     if oriented:
         for index, n in enumerate(names, start=1):
-            header = read_header(matched[n])
-            if header.pixel_size <= 0:
-                console.error(f'{matched[n]}: no pixel size in MRC header', exit_code=1)
             table = by_tomo[n]
             mats = orientation_matrices(table)
             motl = initial / f'{n}_InitMOTL.csv'
-            write_motl(motl, particle_coordinates(table, header.pixel_size, header.dims), zxz_angles(mats))
+            write_motl(motl, zxz_angles(mats))
             # PEET yaxisType 3 reads the particle Y axis (here the membrane normal) from <fnOutput>_Tom<n>_RotAxes.csv
             write_rot_axes(initial / f'{name}_Tom{index}_RotAxes.csv', membrane_normals(mats))
             init_motl_files.append(_relative(motl, initial))
