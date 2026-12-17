@@ -12,10 +12,20 @@ from typing import Annotated
 # Import internal cryoscripts objects
 from cryoscripts.utils import console
 from cryoscripts.utils.cli import cryoscriptsCommand
-from cryoscripts.utils.star import get_block, group_by_tomogram, match_tomogram_name, read_star
+from cryoscripts.utils.mrc import read_header
+from cryoscripts.utils.motl import has_orientation, membrane_normals, orientation_matrices, write_motl, write_rot_axes, zxz_angles
+from cryoscripts.utils.star import get_block, group_by_tomogram, match_tomogram_name, particle_coordinates, read_star
 
 # setup_peet_app: Typer app for 'setup_peet' command
 setup_peet_app = cryoscriptsCommand('setup_peet')
+
+# _ORIENTATION_PRM: settings replacing _PRM_FIXED when the particles carry orientations; yaxisType 3 takes the particle Y axis (the membrane normal) from RotAxes files, so the spin about it is dPhi and only small tilts are searched
+_ORIENTATION_PRM: dict[str, str] = {
+    'yaxisType': '3',
+    'dPhi': '{[-180:6:180]}',  # full spin about the membrane normal
+    'dTheta': '{[-6:2:6]}',  # small tilt of the normal
+    'dPsi': '{[-6:2:6]}',
+}
 
 # _PRM_FIXED: PEET parameters that are the same for every initial-average run, as (key, matlab value)
 _PRM_FIXED: tuple[tuple[str, str], ...] = (
@@ -94,8 +104,13 @@ def _matlab_cells(items: list[str]) -> str:
 def _relative(path: Path, project: Path) -> str:
     return Path(os.path.relpath(path.absolute(), project.absolute())).as_posix()
 
-# _render_prm: Matlab-syntax parameter file text for an initial average over every volume
-def _render_prm(*, name: str, volumes: list[str], models: list[str], n_particles: int, ref_levels: int, sz_vol: int, init_motl: int) -> str:
+# _render_prm: Matlab-syntax parameter file text for an initial average over every volume; init_motl is a code, or motive list filenames when orientations are given
+def _render_prm(
+    *, name: str, volumes: list[str], models: list[str], n_particles: int, ref_levels: int, sz_vol: int,
+    init_motl: int | list[str], oriented: bool,
+) -> str:
+    init_value = _matlab_cells(init_motl) if isinstance(init_motl, list) else str(init_motl)
+    fixed = [(key, _ORIENTATION_PRM.get(key, value)) if oriented else (key, value) for key, value in _PRM_FIXED]
     lines = [
         f'# PEET parameter file written by cryoscripts setup_peet on {datetime.now():%Y-%m-%d %H:%M}',
         '',
@@ -103,7 +118,7 @@ def _render_prm(*, name: str, volumes: list[str], models: list[str], n_particles
         '',
         f'fnModParticle = {_matlab_cells(models)}',
         '',
-        f'initMOTL = {init_motl}',
+        f'initMOTL = {init_value}',
         '',
         f'refThreshold = {{{n_particles}}}',
         '',
@@ -118,7 +133,7 @@ def _render_prm(*, name: str, volumes: list[str], models: list[str], n_particles
         'flgFairReference = 1',
         '',
     ]
-    lines += [f'{key} = {value}' for key, value in _PRM_FIXED]
+    lines += [f'{key} = {value}' for key, value in fixed]
     return '\n'.join(lines) + '\n'
 
 # _render_epe: etomo project file text
@@ -220,8 +235,12 @@ def main(
     ] = 2,
     init_motl: Annotated[
         int,
-        typer.Option('--init-motl', help='PEET initMOTL code: 0 sets all rotations to zero, 3 uses uniform random rotations.', min=0, max=4),
+        typer.Option('--init-motl', help='PEET initMOTL code, used when the particles have no orientations: 0 sets all rotations to zero, 3 uses uniform random rotations.', min=0, max=4),
     ] = 0,
+    ignore_orientation: Annotated[
+        bool,
+        typer.Option('--ignore-orientation', help='Do not use RELION orientations even if the particles have them; use --init-motl instead.'),
+    ] = False,
     overwrite: Annotated[
         bool,
         typer.Option('--overwrite', help='Replace existing project files and links.'),
@@ -261,6 +280,13 @@ def main(
                 console.warning(f'{tomo_name}: {mrc} not found, skipping')
     if not matched:
         console.error('no tomogram files found for tomograms with particles (give --tomo)', exit_code=1)
+    # orientations are used whenever the star has them, unless told to ignore them; checked before any file is written
+    oriented = not ignore_orientation and has_orientation(particles)
+    if oriented:
+        try:
+            orientation_matrices(particles)
+        except ValueError as err:
+            console.error(f'{star}: {err}', exit_code=1)
 
     # links are named by rlnTomoName so relion2mod can match them to the particles
     links = {tomo_name: tomo_dir / f'{tomo_name}.mrc' for tomo_name in matched}
@@ -291,9 +317,28 @@ def main(
     n_particles = sum(len(by_tomo[n]) for n in names)
     volumes = [_relative(links[n], initial) for n in names]
     models = [_relative(model_dir / f'{n}.mod', initial) for n in names]
+    # one motive list per volume, in volume order; positions match the .mod points, angles come from the star
+    init_motl_files: list[str] = []
+    if oriented:
+        for index, n in enumerate(names, start=1):
+            header = read_header(matched[n])
+            if header.pixel_size <= 0:
+                console.error(f'{matched[n]}: no pixel size in MRC header', exit_code=1)
+            table = by_tomo[n]
+            mats = orientation_matrices(table)
+            motl = initial / f'{n}_InitMOTL.csv'
+            write_motl(motl, particle_coordinates(table, header.pixel_size, header.dims), zxz_angles(mats))
+            # PEET yaxisType 3 reads the particle Y axis (here the membrane normal) from <fnOutput>_Tom<n>_RotAxes.csv
+            write_rot_axes(initial / f'{name}_Tom{index}_RotAxes.csv', membrane_normals(mats))
+            init_motl_files.append(_relative(motl, initial))
     epe.write_text(_render_epe(name=name, n_volumes=len(names), ref_levels=ref_levels, project=initial))
-    prm.write_text(_render_prm(name=name, volumes=volumes, models=models, n_particles=n_particles, ref_levels=ref_levels, sz_vol=sz_vol, init_motl=init_motl))
+    prm.write_text(_render_prm(
+        name=name, volumes=volumes, models=models, n_particles=n_particles, ref_levels=ref_levels, sz_vol=sz_vol,
+        init_motl=init_motl_files if oriented else init_motl, oriented=oriented,
+    ))
     console.success(f'{len(names)} tomogram(s), {n_particles} particles -> {project.absolute()}')
+    if oriented:
+        console.info('orientations from star: initMOTL from particle angles, membrane normal as PEET Y axis (yaxisType 3)')
     if open_etomo:
         _open_etomo(initial, epe.name, yes=yes)
     else:
