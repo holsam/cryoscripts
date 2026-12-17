@@ -4,9 +4,10 @@ CRYOSCRIPTS: tests for PEET motive list angle conversion
 
 # Import external dependencies
 import numpy as np, pandas as pd
+from pathlib import Path
 
 # Import internal cryoscripts objects
-from cryoscripts.utils.motl import _rot_x, _rot_z, membrane_normals, orientation_matrices, zxz_angles
+from cryoscripts.utils.motl import _rot_x, _rot_z, membrane_normals, orientation_matrices, write_motl, zxz_angles
 
 
 # _pickmix_normal: unit normal pickmix writes for a (rot, tilt) pair, i.e. Rz(rot) Ry(tilt) z
@@ -53,6 +54,19 @@ def test_refinement_composes_on_right() -> None:
     })
     sub_only = orientation_matrices(base[['rlnTomoSubtomogramRot', 'rlnTomoSubtomogramTilt', 'rlnTomoSubtomogramPsi']])
     assert np.allclose(orientation_matrices(base), sub_only, atol=1e-12)
+
+
+# test_motl_header_and_pindex: motive list has the PEET header line, 20 columns, and 1-based pIndex per row
+def test_motl_header_and_pindex(tmp_path: Path) -> None:
+    path = tmp_path / 'x_InitMOTL.csv'
+    write_motl(path, np.array([[10.0, 60.0, 30.0], [0.0, 0.0, 0.0]]))
+    lines = path.read_text().splitlines()
+    assert lines[0].split(',')[3] == 'pIndex' and len(lines[0].split(',')) == 20
+    assert len(lines) == 3
+    rows = [line.split(',') for line in lines[1:]]
+    assert [int(r[3]) for r in rows] == [1, 2]
+    assert len(rows[0]) == 20
+    assert float(rows[0][16]) == 10.0 and float(rows[0][17]) == 30.0 and float(rows[0][18]) == 60.0
 
 
 if __name__ == '__main__':
