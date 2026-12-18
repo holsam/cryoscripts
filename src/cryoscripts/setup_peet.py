@@ -12,6 +12,7 @@ from typing import Annotated
 # Import internal cryoscripts objects
 from cryoscripts.utils import console
 from cryoscripts.utils.cli import cryoscriptsCommand
+from cryoscripts.utils.prm import matlab_cell
 from cryoscripts.utils.motl import has_orientation, membrane_normals, orientation_matrices, write_motl, write_rot_axes, zxz_angles
 from cryoscripts.utils.star import get_block, group_by_tomogram, match_tomogram_name, read_star
 
@@ -95,10 +96,6 @@ Peet.ProjectLog.Visible=true
 Peet.BrowsingDirectory={outdir}
 '''
 
-# _matlab_cells: Matlab cell array literal from strings, e.g. ['a', 'b'] -> {'a', 'b'}
-def _matlab_cells(items: list[str]) -> str:
-    return '{' + ', '.join(f"'{item}'" for item in items) + '}'
-
 # _relative: path of a file as seen from the PEET project directory, without resolving symlinks
 def _relative(path: Path, project: Path) -> str:
     return Path(os.path.relpath(path.absolute(), project.absolute())).as_posix()
@@ -108,14 +105,14 @@ def _render_prm(
     *, name: str, volumes: list[str], models: list[str], n_particles: int, ref_levels: int, sz_vol: int,
     init_motl: int | list[str], oriented: bool,
 ) -> str:
-    init_value = _matlab_cells(init_motl) if isinstance(init_motl, list) else str(init_motl)
+    init_value = matlab_cell(init_motl, separator=', ') if isinstance(init_motl, list) else str(init_motl)
     fixed = [(key, _ORIENTATION_PRM.get(key, value)) if oriented else (key, value) for key, value in _PRM_FIXED]
     lines = [
         f'# PEET parameter file written by cryoscripts setup_peet on {datetime.now():%Y-%m-%d %H:%M}',
         '',
-        f'fnVolume = {_matlab_cells(volumes)}',
+        f'fnVolume = {matlab_cell(volumes, separator=', ')}',
         '',
-        f'fnModParticle = {_matlab_cells(models)}',
+        f'fnModParticle = {matlab_cell(models, separator=', ')}',
         '',
         f'initMOTL = {init_value}',
         '',

@@ -14,6 +14,11 @@ class MrcHeader:
     dims: tuple[int, int, int]
     pixel_size: float
 
+# load_volume: read an MRC volume fully into memory as float64
+def load_volume(path: Path) -> np.ndarray:
+    with mrcfile.open(path, permissive=True) as mrc:
+        return np.asarray(mrc.data, dtype=np.float64).copy()
+
 # read_header: dimensions and pixel size without loading data
 def read_header(path: Path) -> MrcHeader:
     # permissive so slightly off headers still open

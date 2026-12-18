@@ -112,3 +112,10 @@ def match_tomogram_name(path: Path, names: set[str] | list[str]) -> str | None:
             if best is None or len(name) > len(best):
                 best = name
     return best
+
+# count_particles_by_tomogram: particles per tomogram from a RELION particles.star, keyed by rlnTomoName
+def count_particles_by_tomogram(path: Path) -> dict[str, int]:
+    particles = get_block(read_star(path), 'particles')
+    if particles is None:
+        raise ValueError(f'{path!r}: no particles block')
+    return {str(name): int(count) for name, count in particles['rlnTomoName'].value_counts().items()}
