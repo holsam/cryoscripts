@@ -24,6 +24,10 @@ AVAILABLE_COMMANDS = {
         'entrypoint': 'relion2mod',
         'description': 'Convert RELION 5 subtomogram/particle coordinates to IMOD point models.',
     },
+    'peet_half_agreement': {
+        'entrypoint': 'peet_half_agreement',
+        'description': 'Split a PEET .prm into two halves and test whether their averages agree beyond radial symmetry.',
+    },
 }
 
 # Initialise Typer class for cryoscripts command
